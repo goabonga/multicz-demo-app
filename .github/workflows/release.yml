@@ -1,0 +1,68 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  MULTICZ_VERSION: "1.12.0"
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      components: ${{ steps.bump.outputs.components }}
+      commit: ${{ steps.bump.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv tool install "multicz==$MULTICZ_VERSION"
+      - id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          multicz validate --strict
+          multicz bump --commit --tag --push --output json > "$RUNNER_TEMP/release.json"
+          for tag in $(jq -r '.git.tags[]?' "$RUNNER_TEMP/release.json"); do
+            multicz release-notes --tag "$tag" | gh release create "$tag" --title "$tag" --notes-file -
+          done
+          components=$(jq -c '[.bumps | to_entries[] | {name: .key, version: .value.next_version}]' "$RUNNER_TEMP/release.json")
+          echo "components=$components" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: release
+    if: needs.release.outputs.components != '[]'
+    strategy:
+      matrix:
+        component: ${{ fromJson(needs.release.outputs.components) }}
+    name: publish ${{ matrix.component.name }} ${{ matrix.component.version }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+      - name: make publish
+        env:
+          COMPONENT: ${{ matrix.component.name }}
+          VERSION: ${{ matrix.component.version }}
+          REGISTRY: ghcr.io/${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          make "publish-$COMPONENT"

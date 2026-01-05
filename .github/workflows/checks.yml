@@ -1,0 +1,42 @@
+name: checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  MULTICZ_VERSION: "1.12.0"
+
+jobs:
+  changed:
+    runs-on: ubuntu-24.04
+    outputs:
+      components: ${{ steps.changed.outputs.components }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv tool install "multicz==$MULTICZ_VERSION"
+      - id: changed
+        run: |
+          components=$(multicz changed --since origin/main --output json | jq -c .changed)
+          echo "components=$components" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: changed
+    if: needs.changed.outputs.components != '[]'
+    strategy:
+      matrix:
+        component: ${{ fromJson(needs.changed.outputs.components) }}
+    name: check ${{ matrix.component }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: make "check-$COMPONENT"
+        env:
+          COMPONENT: ${{ matrix.component }}
