@@ -1,0 +1,2 @@
+image: hello
+replicas: 1
